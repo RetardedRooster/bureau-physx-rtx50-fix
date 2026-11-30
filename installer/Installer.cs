@@ -608,6 +608,7 @@ class SetupForm : Form {
   Label status = new Label();
   TrackBar slider = new TrackBar();
   NumericUpDown debrisIslands = new NumericUpDown(), debrisShapes = new NumericUpDown();
+  CheckBox grbCheck = new CheckBox();
   Label sliderValue = new Label();
   Button install = new Button(), apply = new Button(), uninstall = new Button(), browse = new Button();
   Button gfxSave = new Button(), gfxOriginal = new Button(), gfxMax = new Button(), gfxReload = new Button();
@@ -693,7 +694,9 @@ class SetupForm : Form {
     var hint = new Label { Text = L.T("100% = a játék eredeti maximuma. 100% felett több részecske, mint amennyit a fejlesztők terveztek."),
                            Location = new Point(10, 66), Size = new Size(545, 36), ForeColor = SystemColors.GrayText };
     group.Controls.AddRange(new Control[] { slider, sliderValue, hint });
-    var dgroup = new GroupBox { Text = L.T("Törmelék (roncsolás)"), Location = new Point(10, 176), Size = new Size(560, 100) };
+    var dgroup = new GroupBox { Text = L.T("Törmelék (roncsolás)"), Location = new Point(10, 176), Size = new Size(560, 126) };
+    grbCheck.Text = L.T("GPU-s törmelék (GRB, kísérleti) – a roncsdarabokat a videókártya számolja");
+    grbCheck.Location = new Point(10, 98); grbCheck.Size = new Size(540, 22);
     var dl1 = new Label { Text = L.T("Darabcsoportok:"), Location = new Point(10, 24), Size = new Size(130, 20) };
     debrisIslands.Minimum = 100; debrisIslands.Maximum = 10000; debrisIslands.Increment = 100;
     debrisIslands.Location = new Point(142, 21); debrisIslands.Size = new Size(80, 23);
@@ -702,14 +705,14 @@ class SetupForm : Form {
     debrisShapes.Location = new Point(416, 21); debrisShapes.Size = new Size(80, 23);
     var dhint = new Label { Text = L.T("Egyszerre szimulált roncsdarabok. A törmeléket a CPU számolja: sok darabnál harcban leesik az fps. Gyári: 2500 / 0 (korlátlan); ajánlott 1500 / 1500, kevesebb = simább."),
                             Location = new Point(10, 50), Size = new Size(545, 46), ForeColor = SystemColors.GrayText };
-    dgroup.Controls.AddRange(new Control[] { dl1, debrisIslands, dl2, debrisShapes, dhint });
-    install.Text = L.T("Telepítés"); install.Location = new Point(10, 284); install.Size = new Size(170, 32);
-    apply.Text = L.T("Csak a beállítások mentése"); apply.Location = new Point(190, 284); apply.Size = new Size(210, 32);
-    uninstall.Text = L.T("Eltávolítás"); uninstall.Location = new Point(410, 284); uninstall.Size = new Size(160, 32);
+    dgroup.Controls.AddRange(new Control[] { dl1, debrisIslands, dl2, debrisShapes, dhint, grbCheck });
+    install.Text = L.T("Telepítés"); install.Location = new Point(10, 308); install.Size = new Size(170, 32);
+    apply.Text = L.T("Csak a beállítások mentése"); apply.Location = new Point(190, 308); apply.Size = new Size(210, 32);
+    uninstall.Text = L.T("Eltávolítás"); uninstall.Location = new Point(410, 308); uninstall.Size = new Size(160, 32);
     var note = new Label {
       Text = L.T("Követelmény: NVIDIA PhysX System Software (a GeForce-driverrel felkerül) és 32 bites CUDA-támogatás a driverben.\n" +
                  "Az XEngine.ini lehet írásvédett: a telepítő csak mentéskor veszi le a védelmet, utána visszateszi."),
-      Location = new Point(10, 324), Size = new Size(564, 60), ForeColor = SystemColors.GrayText };
+      Location = new Point(10, 346), Size = new Size(564, 40), ForeColor = SystemColors.GrayText };
     tabPhysx.Controls.AddRange(new Control[] { intro, group, dgroup, install, apply, uninstall, note });
 
     // --- Graphics tab: one row per setting
@@ -750,13 +753,13 @@ class SetupForm : Form {
         if (d.ShowDialog(this) == DialogResult.OK) { pathBox.Text = d.SelectedPath; Refresh_(); LoadGfx(); }
     };
     pathBox.Leave += (s, e) => { Refresh_(); LoadGfx(); };
-    install.Click += (s, e) => Run(() => Setup.Install(Game, slider.Value, (int)debrisIslands.Value, (int)debrisShapes.Value, Log));
-    apply.Click += (s, e) => Run(() => Setup.SetParticles(Game, slider.Value, (int)debrisIslands.Value, (int)debrisShapes.Value, Log));
+    install.Click += (s, e) => Run(() => { Setup.Install(Game, slider.Value, (int)debrisIslands.Value, (int)debrisShapes.Value, Log); ApplyGrb(); });
+    apply.Click += (s, e) => Run(() => { Setup.SetParticles(Game, slider.Value, (int)debrisIslands.Value, (int)debrisShapes.Value, Log); ApplyGrb(); });
     uninstall.Click += (s, e) => {
       var r = MessageBox.Show(this, L.T("Visszaállítsam az XEngine.ini-t is a telepítés előtti állapotra?\n(Ez a grafikai beállításokat is visszaállítja.)"),
                               L.T("Eltávolítás"), MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
       if (r == DialogResult.Cancel) return;
-      Run(() => Setup.Uninstall(Game, r == DialogResult.Yes, Log));
+      Run(() => { if (Grb.IsInstalled(Game)) Grb.Uninstall(Game, Log); Setup.Uninstall(Game, r == DialogResult.Yes, Log); });
       LoadGfx();
     };
     gfxReload.Click += (s, e) => LoadGfx();
@@ -780,6 +783,16 @@ class SetupForm : Form {
     if (i == Setup.DebrisIslandsOrig && sh == Setup.DebrisShapesOrig) { i = Setup.DebrisIslandsRec; sh = Setup.DebrisShapesRec; }
     debrisIslands.Value = Math.Max(debrisIslands.Minimum, Math.Min(debrisIslands.Maximum, i));
     debrisShapes.Value = Math.Max(debrisShapes.Minimum, Math.Min(debrisShapes.Maximum, sh));
+    grbCheck.Enabled = Grb.Available();
+    grbCheck.Checked = Game != null && Grb.IsInstalled(Game);
+  }
+
+  // GPU debris: install/remove to match the checkbox (called after Install / Save settings).
+  void ApplyGrb() {
+    bool want = grbCheck.Checked && grbCheck.Enabled;
+    bool have = Grb.IsInstalled(Game);
+    if (want) Grb.Install(Game, Log);
+    else if (have) Grb.Uninstall(Game, Log);
   }
 
   static string OptionText(GfxSetting s, string o) { return s.Key == "FPS" && o == "0" ? L.T("korlátlan") : o; }

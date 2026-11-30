@@ -24,7 +24,7 @@ declare -A HOOKS=( [cuModuleLoadDataEx]=20 [cuModuleLoadData]=8 [cuModuleGetFunc
   [cuGraphicsUnmapResources]=12 [cuGraphicsResourceSetMapFlags]=8 [cuGraphicsResourceGetMappedPointer_v2]=12
   [cuGraphicsSubResourceGetMappedArray]=16 [cuD3D11CtxCreate_v2]=16 [cuD3D10CtxCreate_v2]=16 [cuD3D9CtxCreate_v2]=16
   [cuMemcpy2DAsync_v2]=8 [cuArray3DGetDescriptor_v2]=8 [cuSurfRefSetArray]=12 [cuTexRefSetArray]=12
-  [cuMemcpyHtoDAsync_v2]=16 [cuMemcpyDtoHAsync_v2]=16 [cuMemHostAlloc]=12 [cuMemHostGetDevicePointer_v2]=12
+  [cuMemcpyHtoDAsync_v2]=16 [cuMemcpyDtoHAsync_v2]=16 [cuMemHostAlloc]=12 [cuMemAllocHost]=8 [cuMemAllocHost_v2]=8 [cuMemHostRegister]=12 [cuMemHostRegister_v2]=12 [cuMemFreeHost]=4 [cuMemHostGetDevicePointer_v2]=12
   [cuMemAlloc_v2]=8 [cuStreamSynchronize]=4 [cuStreamCreate]=8 [cuEventCreate]=8
   [cuEventRecord]=8 [cuEventQuery]=4 [cuEventSynchronize]=4 [cuMemsetD32Async]=16 [cuTexRefSetAddress_v2]=16
   [cuTexRefSetFormat]=12 )
@@ -61,6 +61,7 @@ W() { cygpath -w "$1"; }
   -out:"$(W "$B/nvcuda.dll")" "$(W "$B/nvcuda_proxy.obj")" "$(W "$B/thunks.obj")" "$(W "$KITS_LIB/kernel32.Lib")"
 echo "built $B/nvcuda.dll"
 
+bash "$HERE/grbshim/build.sh" >/dev/null
 # GUI installer (WinForms, .NET Framework 4 csc / C# 5) with the proxy embedded as resource "nvcuda.dll".
 CSC=/c/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe
 # icon: drawn by installer/IconGen.cs (original artwork), multi-size .ico
@@ -74,10 +75,10 @@ for t in "anycpu BureauVideoTool" "x86 BureauBink32"; do
     -r:$FW/System.IO.Compression.FileSystem.dll -out:"$(W "$B/$2.exe")" "$(W "$HERE/video/BureauVideo.cs")" "$(W "$HERE/video/Recipes.cs")"
 done
 "$CSC" -nologo -codepage:65001 -target:winexe -platform:anycpu -optimize+ -win32icon:"$(W "$B/app.ico")" \
-  -resource:"$(W "$B/nvcuda.dll")",nvcuda.dll -resource:"$(W "$B/BureauVideoTool.exe")",BureauVideoTool.exe \
+  -resource:"$(W "$B/nvcuda.dll")",nvcuda.dll -resource:"$(W "$HERE/grbshim/build/GRBCHECKED_1_1_api2_x86.dll")",GRBCHECKED_1_1_api2_x86.dll -resource:"$(W "$B/BureauVideoTool.exe")",BureauVideoTool.exe \
   -resource:"$(W "$B/BureauBink32.exe")",BureauBink32.exe -r:System.Windows.Forms.dll -r:System.Drawing.dll \
   -r:System.Management.dll -r:System.Core.dll -out:"$(W "$B/BureauPhysXSetup.exe")" "$(W "$HERE/installer/Installer.cs")" "$(W "$HERE/installer/Nvdrs.cs")" \
-  "$(W "$HERE/installer/Ultrawide.cs")" "$(W "$HERE/installer/Lang.cs")" "$(W "$HERE/installer/Cutscenes.cs")" "$(W "$HERE/video/Recipes.cs")"
+  "$(W "$HERE/installer/Ultrawide.cs")" "$(W "$HERE/installer/Lang.cs")" "$(W "$HERE/installer/Cutscenes.cs")" "$(W "$HERE/installer/Grb.cs")" "$(W "$HERE/video/Recipes.cs")"
 echo "built $B/BureauPhysXSetup.exe"
 
 if [ "$1" = "install" ]; then

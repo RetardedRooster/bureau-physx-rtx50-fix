@@ -32,6 +32,7 @@ __declspec(dllimport) void* WINAPI VirtualAlloc(void*, u32, u32, u32);
 __declspec(dllimport) BOOL WINAPI VirtualFree(void*, u32, u32);
 __declspec(dllimport) u32 WINAPI GetTickCount(void);
 __declspec(dllimport) u32 WINAPI GetCurrentThreadId(void);
+__declspec(dllimport) BOOL WINAPI MoveFileExA(const char*, const char*, u32);
 __declspec(dllimport) void WINAPI InitializeCriticalSection(void*);
 __declspec(dllimport) void WINAPI EnterCriticalSection(void*);
 __declspec(dllimport) void WINAPI LeaveCriticalSection(void*);
@@ -148,7 +149,19 @@ static long WINAPI on_exception(void* pointers) {
     if (++cxx_count <= 20) { char line[300]; char* o = line; o = scpy(o, "C++ exception thrown from "); addr_desc(o, rec[3]); plog("%s", line); }
     return 0;
   }
-  if (code != 0xC0000005u && code != 0xC000001Du && code != 0xC0000096u) return 0;
+  if (code != 0xC0000005u && code != 0xC000001Du && code != 0xC0000096u) {
+    // Anything else (UE3 appError raises its own codes, e.g. 1): log code, address and the first parameters once
+    // per code - thread-naming (0x406D1388) and breakpoint/single-step are skipped.
+    static u32 seen_codes[32]; static volatile long nseen;
+    if (code == 0x406D1388u || code == 0x80000003u || code == 0x80000004u) return 0;
+    for (long i = 0; i < nseen; i++) if (seen_codes[i] == code) return 0;
+    if (nseen < 32) seen_codes[nseen++] = code;
+    char line[600]; char* o = line; o = scpy(o, "EXCEPTION code "); o = fmt_u(o, code, 16, 8); o = scpy(o, " at "); o = addr_desc(o, rec[3]);
+    o = scpy(o, " flags="); o = fmt_u(o, rec[1], 16, 0); o = scpy(o, " nparams="); o = fmt_u(o, rec[4], 10, 0);
+    for (u32 i = 0; i < rec[4] && i < 4; i++) { *o++ = ' '; o = fmt_u(o, rec[5 + i], 16, 8); }
+    *o = 0; plog("%s", line);
+    return 0;
+  }
   static volatile long count;
   if (++count > 8) return 0;
   u32 eip = *(u32*)(ctx + 0xB8), esp = *(u32*)(ctx + 0xC4);
@@ -299,6 +312,13 @@ CUresult CUDAAPI hk_cuModuleGetGlobal_v2(u32* p, u32* sz, void* m, const char* n
 // report Kepler 3.0, the newest architecture its cubins were built for.
 // Enabled only when a file named "cuda_fake_cc" sits next to the DLL.
 static int g_fake_cc = 0;
+// Not for cudart (only GRB / PhysXCore use it): their modules have sm_52 PTX, and cudart picks the
+// image by the reported compute capability - with "3.0" GRB failed with cudaErrorInvalidPtx (78).
+static int fake_for(const void* caller) {
+  if (!g_fake_cc) return 0;
+  char o[128]; module_of(caller, o, sizeof(o));
+  return !(o[0] == 'c' && o[1] == 'u' && o[2] == 'd' && o[3] == 'a' && o[4] == 'r' && o[5] == 't');
+}
 #define FAKE_MAJOR 3
 #define FAKE_MINOR 0
 CUresult CUDAAPI hk_cuDeviceComputeCapability(int* major, int* minor, int dev) {
@@ -306,19 +326,21 @@ CUresult CUDAAPI hk_cuDeviceComputeCapability(int* major, int* minor, int dev) {
   CUresult r = REAL(cuDeviceComputeCapability)(major, minor, dev);
   plog("computeCapability(%d) from %s = %d -> real %d.%d, reported %d.%d", dev, owner, r,
        major ? *major : -1, minor ? *minor : -1, g_fake_cc ? FAKE_MAJOR : (major ? *major : -1), g_fake_cc ? FAKE_MINOR : (minor ? *minor : -1));
-  if (r == 0 && g_fake_cc) { if (major) *major = FAKE_MAJOR; if (minor) *minor = FAKE_MINOR; }
+  if (r == 0 && fake_for(__builtin_return_address(0))) { if (major) *major = FAKE_MAJOR; if (minor) *minor = FAKE_MINOR; }
   return r;
 }
 typedef CUresult (CUDAAPI* fn_cuDeviceGetAttribute)(int*, int, int);
 CUresult CUDAAPI hk_cuDeviceGetAttribute(int* v, int attr, int dev) {
   CUresult r = REAL(cuDeviceGetAttribute)(v, attr, dev);
   int real = (r == 0 && v) ? *v : -1;
-  if (r == 0 && v && g_fake_cc && attr == 75) *v = FAKE_MAJOR;   // CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR
-  if (r == 0 && v && g_fake_cc && attr == 76) *v = FAKE_MINOR;   // ..._MINOR
+  int fk = (r == 0 && v && (attr == 75 || attr == 76)) ? fake_for(__builtin_return_address(0)) : 0;
+  if (fk && attr == 75) *v = FAKE_MAJOR;   // CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR
+  if (fk && attr == 76) *v = FAKE_MINOR;   // ..._MINOR
   static unsigned char seen[256];
-  if (attr >= 0 && attr < 256 && !seen[attr]) {
-    seen[attr] = 1;
-    char owner[128]; module_of(__builtin_return_address(0), owner, sizeof(owner));
+  char owner[128]; module_of(__builtin_return_address(0), owner, sizeof(owner));
+  unsigned char bit = (owner[0] == 'c' && owner[1] == 'u' && owner[2] == 'd') ? 2 : 1;   // cudart vs everyone else
+  if (attr >= 0 && attr < 256 && !(seen[attr] & bit)) {
+    seen[attr] |= bit;
     plog("getAttribute(%d) from %s = %d -> real %d, reported %d", attr, owner, r, real, v ? *v : -1);
   }
   return r;
@@ -395,6 +417,11 @@ TRACK3(cuTexRefSetArray)
 TRACK4(cuMemcpyHtoDAsync_v2)
 TRACK4(cuMemcpyDtoHAsync_v2)
 TRACK3(cuMemHostAlloc)
+TRACK2(cuMemAllocHost)
+TRACK2(cuMemAllocHost_v2)
+TRACK3(cuMemHostRegister)
+TRACK3(cuMemHostRegister_v2)
+TRACK1(cuMemFreeHost)
 TRACK3(cuMemHostGetDevicePointer_v2)
 TRACK2(cuMemAlloc_v2)
 TRACK1(cuStreamSynchronize)
@@ -415,7 +442,7 @@ BOOL WINAPI DllMain(HMODULE self, u32 reason, void* reserved) {
   while (n && g_dir[n - 1] != '\\') n--;
   g_dir[n] = 0;
   char path[700];
-  scpy(scpy(path, g_dir), "bureau_cuda.log");
+  { char prev[700]; scpy(scpy(prev, g_dir), "bureau_cuda_prev.log"); scpy(scpy(path, g_dir), "bureau_cuda.log"); MoveFileExA(path, prev, 1); }
   g_log = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);
   scpy(scpy(path, g_dir), "cuda_dump"); CreateDirectoryA(path, 0);
   scpy(scpy(path, g_dir), "cuda_fake_cc"); g_fake_cc = GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;

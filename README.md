@@ -37,6 +37,24 @@ With PhysX enabled, the frame rate drops to 20–25 fps whenever smoke or partic
 - On RTX 50 cards only: sets the 32-bit PhysX switch on `thebureau.exe`'s driver profile via NVAPI (UAC prompt).
 - Particle amount slider (50–200 %), debris limits, PhysX GPU heap / APEX budget in `XEngine.ini`.
 
+New in 2.0 – **GPU debris (GRB, experimental, PhysX tab checkbox):** the APEX destruction debris can be simulated on
+the GPU again (APEX "GPU rigid bodies", GRB SDK 1.1).
+- The game's own `GRBCHECKED_1_1_api2_x86.dll` cannot run on any modern GPU (Kepler-only GPU code, and it needs a
+  `cudart32_50_35.dll` the game doesn't ship). NVIDIA's PhysX System Software has a newer build of the same GRB SDK
+  (`PhysX\Engine\07022E82A068\GRB_1_x86.dll`, made for Batman: Arkham Origins, same API) with PTX code.
+- 8 of its 22 PTX modules no longer compile with today's drivers (`cvta.<space>.u32 %r, symbol;` is rejected); the
+  installer fixes them in place in a copy next to the game (`mov` + `cvta` from a register, same result). No NVIDIA file
+  is redistributed – the fix is applied to your own installed copy.
+- A small shim takes the place of `GRBCHECKED_1_1_api2_x86.dll` (the original is backed up in `_orig_grb`), loads the
+  fixed GRB, logs GRB's messages to `grb_shim.log`, and replaces GRB's static-mesh grid builder with a much faster one:
+  GRB rebuilt the whole level collision grid (~260k triangles, 30–60 ms, often dozens of times in a row) every time a
+  static shape was added or removed, which caused big stutters; the shim's builder does the same job in a few ms (it is
+  checked against GRB's own grid on the first build and falls back to GRB's builder if anything is missing).
+- `XEngine.ini`: `ApexGRBEnable=true`, GRB memory 383 / 128 MB (APEX only loads GRB if the two together stay under 512 MB;
+  GRB's 128 MB default runs out of host heap on this game's levels).
+- Result on the test PC: heavy debris no longer pulls the frame rate down after fights. Some areas still drop below the
+  frame cap – that is the game's single render thread (CPU-bound draw calls) and happens without GRB too.
+
 Extras:
 - **21:9 tab** – native resolution; menus and HUD in a centered 16:9 area (the main menu is otherwise cut off at the
   top and bottom); the cutscene videos keep the full screen. Patches `TheBureau.exe` (Scaleform viewport hook, original bytes verified, backup kept, fully
@@ -71,7 +89,9 @@ Requirements: Steam version (exe 0.1.0.15143), NVIDIA GPU + PhysX System Softwar
 
 ## Building
 `./build.sh` (Git Bash): the proxy is built with the Android NDK's clang/lld for `i686-pc-windows-msvc` against the
-Windows SDK's `kernel32.lib` (no CRT); the installer with the .NET Framework 4 `csc`. `install.sh` is a
+Windows SDK's `kernel32.lib` (no CRT), the GRB shim (`grbshim/`) the same way; the installer with the .NET Framework 4 `csc`.
+`grbshim/FatbinPtx.java` lists/patches the PTX fatbins of a DLL, `grbshim/ptxtest.c` JIT-tests them (32-bit; run it as
+`TheBureau.exe` on RTX 50, the driver only gives 32-bit CUDA to whitelisted exe names). `install.sh` is a
 command-line alternative to the GUI (needs Java for `tools/PairFatbins.java`).
 
 ## Disclaimer
