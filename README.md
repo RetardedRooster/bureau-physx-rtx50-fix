@@ -80,6 +80,11 @@ Extras:
     [RAD Game Tools](https://www.radgametools.com/bnkdown.htm) and installed by you.
   - The original videos are backed up (`XGame\Movies\_original_cutscenes`) and can be restored with one click.
 - English / Hungarian UI.
+- **Self-update (from 2.1):** at startup (can be switched off) or with *Check for updates*, the installer asks the GitHub
+  API for this repository's latest release. If it is newer, it offers to download `BureauPhysXSetup.exe`, checks its size
+  and SHA-256 against the digest GitHub publishes for the release file (no digest or a mismatch = no update), then
+  replaces itself and restarts. After an update, press **Install** again to refresh the files placed in the game folder.
+  Nothing else is sent: a plain request to `api.github.com` and the download from `github.com`.
 
 ## Usage
 1. Exit the game. 2. Run `BureauPhysXSetup.exe` (finds the game in your Steam libraries). 3. PhysX tab → **Install**.

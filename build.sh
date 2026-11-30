@@ -77,8 +77,8 @@ done
 "$CSC" -nologo -codepage:65001 -target:winexe -platform:anycpu -optimize+ -win32icon:"$(W "$B/app.ico")" \
   -resource:"$(W "$B/nvcuda.dll")",nvcuda.dll -resource:"$(W "$HERE/grbshim/build/GRBCHECKED_1_1_api2_x86.dll")",GRBCHECKED_1_1_api2_x86.dll -resource:"$(W "$B/BureauVideoTool.exe")",BureauVideoTool.exe \
   -resource:"$(W "$B/BureauBink32.exe")",BureauBink32.exe -r:System.Windows.Forms.dll -r:System.Drawing.dll \
-  -r:System.Management.dll -r:System.Core.dll -out:"$(W "$B/BureauPhysXSetup.exe")" "$(W "$HERE/installer/Installer.cs")" "$(W "$HERE/installer/Nvdrs.cs")" \
-  "$(W "$HERE/installer/Ultrawide.cs")" "$(W "$HERE/installer/Lang.cs")" "$(W "$HERE/installer/Cutscenes.cs")" "$(W "$HERE/installer/Grb.cs")" "$(W "$HERE/video/Recipes.cs")"
+  -r:System.Management.dll -r:System.Core.dll -r:System.Web.Extensions.dll -out:"$(W "$B/BureauPhysXSetup.exe")" "$(W "$HERE/installer/Installer.cs")" "$(W "$HERE/installer/Nvdrs.cs")" \
+  "$(W "$HERE/installer/Ultrawide.cs")" "$(W "$HERE/installer/Lang.cs")" "$(W "$HERE/installer/Cutscenes.cs")" "$(W "$HERE/installer/Grb.cs")" "$(W "$HERE/installer/Updater.cs")" "$(W "$HERE/video/Recipes.cs")"
 echo "built $B/BureauPhysXSetup.exe"
 
 if [ "$1" = "install" ]; then

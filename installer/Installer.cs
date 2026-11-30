@@ -24,6 +24,7 @@ static class Program {
   public static bool Restart;   // set by the language selector: rebuild the window in the new language
   public static int StartTab;   // "--tab n": open on that tab (testing)
   public static string StartGame;   // "--game <dir>": use this game folder (testing)
+  public static bool JustUpdated;   // "--updated <tempdir>": restarted by the self-updater
 
   [STAThread]
   static int Main(string[] args) {
@@ -46,9 +47,13 @@ static class Program {
         return 1;
       }
     }
+    // Self-update: the downloaded copy replaces the old exe (see Updater.cs).
+    if (args.Length >= 3 && args[0] == "--install-update") return Updater.InstallMode(args);
     for (int i = 0; i + 1 < args.Length; i++) {
       if (args[i] == "--tab") int.TryParse(args[i + 1], out StartTab);
       if (args[i] == "--game") StartGame = args[i + 1];
+      if (args[i] == "--pretend-version") Updater.PretendVersion = args[i + 1];
+      if (args[i] == "--updated") { JustUpdated = true; Updater.Cleanup(args[i + 1]); }
     }
     Application.EnableVisualStyles();
     Application.SetCompatibleTextRenderingDefault(false);
@@ -618,6 +623,10 @@ class SetupForm : Form {
   CheckBox uwCheck = new CheckBox();
   Button uwApply = new Button();
   CutscenesTab cutscenes;
+  Label updLabel = new Label();
+  Button updBtn = new Button();
+  CheckBox updAuto = new CheckBox();
+  Updater.Release updRelease;
 
   void LoadUltrawide() {
     var g = Game;
@@ -632,9 +641,9 @@ class SetupForm : Form {
   }
 
   public SetupForm() {
-    Text = L.T("The Bureau – GPU PhysX és grafika");
+    Text = L.T("The Bureau – GPU PhysX és grafika") + "  " + Updater.CurrentText;
     Font = new Font("Segoe UI", 9f);
-    ClientSize = new Size(620, 660);
+    ClientSize = new Size(620, 692);
     FormBorderStyle = FormBorderStyle.FixedDialog;
     MaximizeBox = false;
     StartPosition = FormStartPosition.CenterScreen;
@@ -656,7 +665,7 @@ class SetupForm : Form {
     browse.Text = L.T("Tallózás…"); browse.Location = new Point(522, 33); browse.Size = new Size(84, 25);
     status.Location = new Point(14, 62); status.Size = new Size(592, 20);
 
-    var tabs = new TabControl { Location = new Point(14, 84), Size = new Size(592, 420) };
+    var tabs = new TabControl { Location = new Point(14, 84), Size = new Size(592, 428) };
     var tabPhysx = new TabPage("PhysX");
     var tabGfx = new TabPage(L.T("Grafika"));
     var tabUw = new TabPage("21:9");
@@ -703,7 +712,7 @@ class SetupForm : Form {
     var dl2 = new Label { Text = L.T("Darabok (0 = korlátlan):"), Location = new Point(244, 24), Size = new Size(170, 20) };
     debrisShapes.Minimum = 0; debrisShapes.Maximum = 20000; debrisShapes.Increment = 100;
     debrisShapes.Location = new Point(416, 21); debrisShapes.Size = new Size(80, 23);
-    var dhint = new Label { Text = L.T("Egyszerre szimulált roncsdarabok. A törmeléket a CPU számolja: sok darabnál harcban leesik az fps. Gyári: 2500 / 0 (korlátlan); ajánlott 1500 / 1500, kevesebb = simább."),
+    var dhint = new Label { Text = L.T("Egyszerre szimulált roncsdarabok. A törmeléket a CPU számolja (GPU-s törmeléknél a videókártya): sok darabnál harcban leesik az fps. Gyári: 2500 / 0 (korlátlan); ajánlott 1500 / 1500, kevesebb = simább."),
                             Location = new Point(10, 50), Size = new Size(545, 46), ForeColor = SystemColors.GrayText };
     dgroup.Controls.AddRange(new Control[] { dl1, debrisIslands, dl2, debrisShapes, dhint, grbCheck });
     install.Text = L.T("Telepítés"); install.Location = new Point(10, 308); install.Size = new Size(170, 32);
@@ -712,7 +721,7 @@ class SetupForm : Form {
     var note = new Label {
       Text = L.T("Követelmény: NVIDIA PhysX System Software (a GeForce-driverrel felkerül) és 32 bites CUDA-támogatás a driverben.\n" +
                  "Az XEngine.ini lehet írásvédett: a telepítő csak mentéskor veszi le a védelmet, utána visszateszi."),
-      Location = new Point(10, 346), Size = new Size(564, 40), ForeColor = SystemColors.GrayText };
+      Location = new Point(10, 344), Size = new Size(564, 54), ForeColor = SystemColors.GrayText };
     tabPhysx.Controls.AddRange(new Control[] { intro, group, dgroup, install, apply, uninstall, note });
 
     // --- Graphics tab: one row per setting
@@ -743,9 +752,22 @@ class SetupForm : Form {
     tabGfx.Controls.AddRange(new Control[] { experimental, panel, gfxReload, gfxOriginal, gfxMax, gfxSave });
 
     logBox.Multiline = true; logBox.ReadOnly = true; logBox.ScrollBars = ScrollBars.Vertical;
-    logBox.Location = new Point(14, 512); logBox.Size = new Size(592, 134); logBox.Font = new Font("Consolas", 8.5f);
+    logBox.Location = new Point(14, 520); logBox.Size = new Size(592, 128); logBox.Font = new Font("Consolas", 8.5f);
 
-    Controls.AddRange(new Control[] { gl, langLabel, lang, pathBox, browse, status, tabs, logBox });
+    // --- update bar
+    updLabel.Location = new Point(14, 660); updLabel.Size = new Size(262, 22); updLabel.TextAlign = ContentAlignment.MiddleLeft;
+    updLabel.Text = L.F("Verzió: {0}", Updater.CurrentText);
+    updAuto.Text = L.T("Frissítés keresése induláskor"); updAuto.Location = new Point(280, 660); updAuto.Size = new Size(208, 22);
+    updAuto.Checked = Updater.AutoCheck;
+    updAuto.CheckedChanged += (s, e) => Updater.AutoCheck = updAuto.Checked;
+    updBtn.Text = L.T("Frissítés keresése"); updBtn.Location = new Point(492, 657); updBtn.Size = new Size(114, 28);
+    updBtn.Click += (s, e) => { if (updRelease != null) DoUpdate(); else CheckUpdate(true); };
+    Shown += (s, e) => {
+      if (Program.JustUpdated) Log(L.F("Frissítve: {0}. A játékba telepített fájlok frissítéséhez nyomd meg újra a Telepítés gombot (PhysX fül).", Updater.CurrentText));
+      if (Updater.AutoCheck) CheckUpdate(false);
+    };
+
+    Controls.AddRange(new Control[] { gl, langLabel, lang, pathBox, browse, status, tabs, logBox, updLabel, updAuto, updBtn });
 
     slider.ValueChanged += (s, e) => { int v = (int)Math.Round(slider.Value / 10.0) * 10; if (v != slider.Value) slider.Value = v; sliderValue.Text = slider.Value + "%"; };
     browse.Click += (s, e) => {
@@ -885,6 +907,68 @@ class SetupForm : Form {
   }
 
   void Log(string s) { logBox.AppendText(s + Environment.NewLine); logBox.Update(); }
+
+  // Update check in the background; manual = clicked by the user (also reports "up to date" and errors in a box).
+  void CheckUpdate(bool manual) {
+    updBtn.Enabled = false;
+    updLabel.Text = L.T("Frissítés keresése…"); updLabel.ForeColor = SystemColors.ControlText;
+    new System.Threading.Thread(() => {
+      Updater.Release r = null; Exception err = null;
+      try { r = Updater.Latest(); } catch (Exception ex) { err = ex; }
+      try {
+        BeginInvoke((Action)(() => {
+          updBtn.Enabled = true;
+          if (err != null) {
+            updLabel.Text = L.F("Verzió: {0} – a frissítés keresése nem sikerült.", Updater.CurrentText); updLabel.ForeColor = Color.DarkRed;
+            if (manual) Log(L.F("Frissítés keresése: HIBA: {0}", err.Message));
+            return;
+          }
+          if (!Updater.IsNewer(r)) {
+            updLabel.Text = L.F("Verzió: {0} – ez a legújabb.", Updater.CurrentText); updLabel.ForeColor = Color.DarkGreen;
+            return;
+          }
+          updRelease = r;
+          updLabel.Text = L.F("Új verzió érhető el: {0} (jelenlegi: {1})", "v" + r.Ver.ToString(3), Updater.CurrentText);
+          updLabel.ForeColor = Color.DarkOrange;
+          updBtn.Text = L.T("Frissítés most");
+          var q = MessageBox.Show(this, L.F("Új verzió érhető el: {0} (jelenlegi: {1}).\n\nLetöltöm és frissítsek most? A telepítő újraindul.",
+                                            "v" + r.Ver.ToString(3), Updater.CurrentText),
+                                  L.T("Frissítés"), MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+          if (q == DialogResult.Yes) DoUpdate();
+        }));
+      } catch (InvalidOperationException) { }   // window already closed
+    }) { IsBackground = true }.Start();
+  }
+
+  void DoUpdate() {
+    if (cutscenes != null && cutscenes.Running) {
+      MessageBox.Show(this, L.T("Előbb állítsd le az átvezetők feldolgozását (AI-felskálázott átvezetők fül)."), L.T("Frissítés"),
+                      MessageBoxButtons.OK, MessageBoxIcon.Warning);
+      return;
+    }
+    var r = updRelease;
+    updBtn.Enabled = false;
+    Log(L.F("Frissítés letöltése: {0}", r.Url));
+    new System.Threading.Thread(() => {
+      string path = null; Exception err = null;
+      try {
+        path = Updater.Download(r, pct => { try { BeginInvoke((Action)(() => updLabel.Text = L.F("Letöltés: {0}%", pct))); } catch { } });
+      } catch (Exception ex) { err = ex; }
+      try {
+        BeginInvoke((Action)(() => {
+          if (err != null) {
+            Log(L.F("Frissítés: HIBA: {0}", err.Message));
+            updLabel.Text = L.T("A frissítés nem sikerült."); updLabel.ForeColor = Color.DarkRed; updBtn.Enabled = true;
+            return;
+          }
+          Log(L.T("Letöltve, SHA-256 rendben. Újraindítás…"));
+          try { Updater.StartInstall(path); }
+          catch (Exception ex) { Log(L.F("Frissítés: HIBA: {0}", ex.Message)); updBtn.Enabled = true; return; }
+          Environment.Exit(0);
+        }));
+      } catch (InvalidOperationException) { }
+    }) { IsBackground = true }.Start();
+  }
 
   void Run(Action a) {
     if (Game == null) { Refresh_(); return; }
