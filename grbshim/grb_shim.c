@@ -212,11 +212,14 @@ static const unsigned char k_grid_prologue[7] = { 0x55, 0x8B, 0xEC, 0x83, 0xE4, 
 typedef void (__stdcall *fn_grid)(u32, u32, u32, u32, u32, u32, u32);
 static unsigned char g_tramp[16];
 static u32 g_skip, g_built, g_fast, g_slow;
+static int g_fb_big, g_fb_retries;   // the last fast_build gave up on a triangle with too many cells (not a builder error)
 static int g_fast_state;   // 0 = not verified yet, 1 = verified, -1 = disabled
 static struct { u32 out[4], cell, nt, nv; int valid; } g_gc;
 static u32 *g_prev_t, *g_prev_v, g_prev_tcap, g_prev_vcap;   // the mesh the current grid was built from
 static u32* g_cur;                                             // 2^18 bucket cursors
 enum { NB = 1 << 18 };
+static const long long kHangCells = 100000000;          // ~1 s of GRB's builder for one triangle
+static struct { u32 idx, w[4]; } g_hidden[64];
 static int ifloor(float f) { int i = (int)f; return (f < (float)i) ? i - 1 : i; }
 static float u2f(u32 u) { union { u32 u; float f; } x; x.u = u; return x.f; }
 
@@ -237,12 +240,13 @@ static int tri_cells(const u32* V, u32 nv, const u32* tr, float inv, float eps, 
 // Builds the grid into the given host buffers. Returns the entry count, or 0 when it does not fit / is not possible.
 static u32 fast_build(u32* c1, u32* s2, u32* e3, u32* e4, u32 cap, u32* need, const u32* V, u32 nv, const u32* T, u32 nt, float cell) {
   float inv = 1.0f / cell, eps = cell * 0.001f;
+  g_fb_big = 0;
   int box[6];
   for (u32 b = 0; b < NB; b++) c1[b] = 0;
   u32 total = 0;
   for (u32 i = 0; i < nt; i++) {
     int n = tri_cells(V, nv, T + i * 4, inv, eps, box);
-    if (n < 0) return 0;
+    if (n < 0) { g_fb_big = 1; return 0; }
     if (!n) continue;
     total += (u32)n;
     for (int x = box[0]; x <= box[3]; x++) for (int y = box[1]; y <= box[4]; y++) for (int z = box[2]; z <= box[5]; z++)
@@ -340,7 +344,37 @@ void __stdcall hk_grid(u32 a1, u32 a2, u32 a3, u32 a4, u32 verts, u32 tris, u32 
     }
   }
   if (!fast) {
+    // GRB's builder walks every cell of a triangle's bounding box; a pathological triangle (seen on a level load: a
+    // 12-triangle mesh, endless loading screen) never finishes. Such triangles are hidden from it (all four words -1 =
+    // released slot, which it skips) and put back afterwards: they get no debris collision, everything else is unchanged.
+    u32 nhide = 0;
+    if (usable && fcell > 0.0f) {
+      float inv = 1.0f / fcell;
+      for (u32 i = 0; i < nt && nhide < 64; i++) {
+        u32* tr = T + i * 4;
+        if (tr[0] >= nv || tr[1] >= nv || tr[2] >= nv) continue;
+        long long n = 1;
+        int lo[3], hi[3];
+        for (int c = 0; c < 3; c++) {
+          float a = u2f(V[tr[0] * 4 + c]), b = u2f(V[tr[1] * 4 + c]), d = u2f(V[tr[2] * 4 + c]);
+          float mn = a < b ? a : b, mx = a > b ? a : b;
+          if (d < mn) mn = d; if (d > mx) mx = d;
+          float fl = mn * inv, fh = mx * inv;
+          if (!(fl > -1e9f && fh < 1e9f)) { lo[c] = hi[c] = 0; continue; }   // non-finite / out of int range: GRB sees 1 cell
+          lo[c] = ifloor(fl); hi[c] = ifloor(fh);
+          n *= (long long)(hi[c] - lo[c] + 1);
+        }
+        if (n > kHangCells) {
+          g_hidden[nhide].idx = i;
+          for (int k = 0; k < 4; k++) { g_hidden[nhide].w[k] = tr[k]; tr[k] = 0xffffffffu; }
+          nhide++;
+          plog("grid: triangle %u of %u hidden from GRB's builder (%u M cells: %d..%d, %d..%d, %d..%d)", i, nt, (u32)(n >> 20),
+               lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]);
+        }
+      }
+    }
     ((fn_grid)(void*)g_tramp)(a1, a2, a3, a4, verts, tris, cell);
+    for (u32 h = 0; h < nhide; h++) for (int k = 0; k < 4; k++) T[g_hidden[h].idx * 4 + k] = g_hidden[h].w[k];
     g_slow++;
     // first large GRB build: check that our builder covers it
     if (g_fast_state == 0 && usable && nt > 1000 && A[2][0] && fcell > 0.0f) {
@@ -350,7 +384,7 @@ void __stdcall hk_grid(u32 a1, u32 a2, u32 a3, u32 a4, u32 verts, u32 tris, u32 
       u32 m = (c1 && s2 && e3 && e4) ? fast_build(c1, s2, e3, e4, cap, 0, V, nv, T, nt, fcell) : 0;
       u32 ms = GetTickCount() - t1;
       u32 missing = m ? verify((u32*)A[0][0], (u32*)A[1][0], (u32*)A[2][0], (u32*)A[3][0], c1, s2, e3, e4) : 0xffffffffu;
-      g_fast_state = (m && missing == 0) ? 1 : -1;
+      g_fast_state = (m && missing == 0) ? 1 : (!m && g_fb_big && ++g_fb_retries < 8) ? 0 : -1;   // a big triangle: check again on a later mesh (up to 8 times)
       plog("grid: own builder check on %u tris: GRB %u entries, ours %u in %u ms, missing %u -> %s (capacity %u/%u)",
            nt, n3, m, ms, missing, g_fast_state == 1 ? "using our builder" : "keeping GRB's builder", A[2][0x48 / 4], A[3][0x48 / 4]);
       big_free(c1); big_free(s2); big_free(e3); big_free(e4);

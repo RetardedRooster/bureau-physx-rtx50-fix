@@ -55,6 +55,18 @@ the GPU again (APEX "GPU rigid bodies", GRB SDK 1.1).
 - Result on the test PC: heavy debris no longer pulls the frame rate down after fights. Some areas still drop below the
   frame cap – that is the game's single render thread (CPU-bound draw calls) and happens without GRB too.
 
+New in 2.1.1:
+- **Faster render thread.** The game's D3D11 renderer keeps its blend / depth-stencil / sampler state objects in hash
+  tables whose hash is a single small field of the state description, so almost every entry ends up in a few buckets
+  and every draw call walked a long chain of up to 272-byte compares – about a quarter of the render thread's busy time
+  in heavy scenes. The `nvcuda.dll` proxy now puts a small lookup cache (hash of the whole description, every hit checked
+  with the same full compare the game uses) in front of these four lookups, in memory when the game starts;
+  `TheBureau.exe` on disk is not changed, and the bytes are checked first (another exe build is left alone). Can be
+  switched off with an empty `rhi_cache_off` file next to the DLL.
+- **GPU debris: endless loading screen fixed.** On one level a 12-triangle level-bounds box (hundreds of thousands of
+  units wide) made GRB's grid builder walk billions of cells. Such triangles (over 100 million cells) are now hidden
+  from GRB's builder; they get no debris collision, everything else is built as before.
+
 Extras:
 - **21:9 tab** – native resolution; menus and HUD in a centered 16:9 area (the main menu is otherwise cut off at the
   top and bottom); the cutscene videos keep the full screen. Patches `TheBureau.exe` (Scaleform viewport hook, original bytes verified, backup kept, fully

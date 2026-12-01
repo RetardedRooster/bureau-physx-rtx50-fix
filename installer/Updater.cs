@@ -17,8 +17,8 @@ using System.Web.Script.Serialization;
 
 [assembly: AssemblyTitle("The Bureau GPU PhysX & Graphics Setup")]
 [assembly: AssemblyProduct("BureauPhysXSetup")]
-[assembly: AssemblyVersion("2.1.0.0")]
-[assembly: AssemblyFileVersion("2.1.0.0")]
+[assembly: AssemblyVersion("2.1.1.0")]
+[assembly: AssemblyFileVersion("2.1.1.0")]
 
 static class Updater {
   const string Api = "https://api.github.com/repos/RetardedRooster/bureau-physx-rtx50-fix/releases/latest";

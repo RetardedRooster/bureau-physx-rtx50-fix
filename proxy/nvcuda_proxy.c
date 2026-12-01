@@ -434,6 +434,8 @@ TRACK4(cuMemsetD32Async)
 TRACK4(cuTexRefSetAddress_v2)
 TRACK3(cuTexRefSetFormat)
 
+#include "rhi_cache.c"
+
 BOOL WINAPI DllMain(HMODULE self, u32 reason, void* reserved) {
   (void)reserved;
   if (reason != 1) return 1;
@@ -455,5 +457,6 @@ BOOL WINAPI DllMain(HMODULE self, u32 reason, void* reserved) {
   }
   plog("nvcuda proxy loaded, %u exports forwarded (%u missing), fake_cc=%d, dir=%s", kNumExports, missing, g_fake_cc, g_dir);
   AddVectoredExceptionHandler(1, on_exception);
+  rhi_cache_install();
   return 1;
 }
