@@ -57,6 +57,7 @@ static char* vfmt(char* o, const char* f, __builtin_va_list ap) {
   return o;
 }
 
+__declspec(dllimport) u32 WINAPI GetEnvironmentVariableA(const char*, char*, u32);
 static char g_dir[600];
 static HANDLE g_log;
 static unsigned char g_cs[64];
@@ -113,6 +114,7 @@ static THISCALL void os_print(OutStream* s, const char* msg) {
     last = now; steps++;
     if (!t0) t0 = now;
     if (now - t0 >= 5000) { plog("GRB steps: %u in %u ms (%u/s), longest gap %u ms", steps, now - t0, steps * 1000 / (now - t0), maxgap); t0 = now; steps = 0; maxgap = 0; }
+    { static u32 seen; extern u32 g_e19_bad, g_e19_last, g_e19_cap; if (g_e19_bad != seen) { seen = g_e19_bad; plog("list walk: bad index stopped (%u so far, last %x, capacity %u)", seen, g_e19_last, g_e19_cap); } }
     return;
   }
   if (msg && (msg[0] == 0 || (msg[0] == '\n' && msg[1] == 0))) return;
@@ -144,10 +146,59 @@ typedef int (CUDART *fn_hostDevPtr)(void**, void*, u32);
 typedef int (CUDART *fn_malloc)(void**, u32);
 typedef int (CUDART *fn_props)(unsigned char*, int);
 static fn_hostAlloc r_hostAlloc; static fn_hostDevPtr r_hostDevPtr; static fn_malloc r_malloc; static fn_props r_props;
+// Pinned scene heap from our own address range. Every GRB scene (one per level/area load) asks for one big block of
+// page-locked, GPU-mapped host memory (cudaHostAlloc, 512 MB with ApexGRBGPUMemSceneSize 383). In the 32-bit game the
+// 4 GB address space fragments over a long session, and on a later level load no contiguous 512 MB is left: GRB fails
+// ("Can't allocate non-pagable host memory") and ~14 s later the engine stops with a fatal error (seen 2026-12-06 after
+// 70 minutes). So big requests are served from regions reserved here once (the first at GRB load, while the address
+// space is still clean), page-locked with cudaHostRegister for that scene and unregistered on cudaFreeHost; the region
+// stays reserved for the next scene. Tested on RTX 50 (32-bit): register / device pointer / data both ways / unregister,
+// and register again in a new context, also when the old context ended without an unregister.
+typedef int (CUDART *fn_freeHost)(void*);
+typedef int (CUDART *fn_hostReg)(void*, u32, u32);
+typedef int (CUDART *fn_hostUnreg)(void*);
+typedef int (CUDART *fn_lastErr)(void);
+static fn_freeHost r_freeHost; static fn_hostReg p_hostReg; static fn_hostUnreg p_hostUnreg; static fn_lastErr p_lastErr;
+enum { kPinRegion = 512u << 20, kPinMin = 32u << 20, kPinMax = 3 };
+static struct { unsigned char* base; int committed, used; } g_pin[kPinMax];
+static void* pin_take(u32 size, u32 flags) {
+  if (size < kPinMin || size > kPinRegion || !p_hostReg || !p_hostUnreg) return 0;
+  for (int i = 0; i < kPinMax; i++) {
+    if (g_pin[i].used) continue;
+    if (!g_pin[i].base) {
+      g_pin[i].base = (unsigned char*)VirtualAlloc(0, kPinRegion, 0x2000 /*MEM_RESERVE*/, 0x04);
+      plog("pinned heap: region %d reserved at %x", i, (u32)g_pin[i].base);
+      if (!g_pin[i].base) continue;
+    }
+    if (!g_pin[i].committed) {
+      if (!VirtualAlloc(g_pin[i].base, kPinRegion, 0x1000 /*MEM_COMMIT*/, 0x04)) { plog("pinned heap: commit of region %d failed (%u)", i, GetLastError()); continue; }
+      g_pin[i].committed = 1;
+    }
+    u32 rs = (size + 0xffffu) & ~0xffffu;
+    int e = p_hostReg(g_pin[i].base, rs, flags & 3 /*Portable | Mapped*/);
+    plog("pinned heap: region %d (%x) registered for %u MB, flags %x = %d", i, (u32)g_pin[i].base, rs >> 20, flags & 3, e);
+    if (e == 0) { g_pin[i].used = 1; return g_pin[i].base; }
+    if (p_lastErr) p_lastErr();   // clear the sticky error, GRB checks cudaGetLastError after its launches
+  }
+  return 0;
+}
 static int CUDART w_hostAlloc(void** p, u32 size, u32 flags) {
+  void* own = p ? pin_take(size, flags) : 0;
+  if (own) { *p = own; plog("cudaHostAlloc(size=%u (%u MB), flags=%x) = 0 ptr=%x (pinned heap)", size, size >> 20, flags, (u32)own); return 0; }
   int r = r_hostAlloc(p, size, flags);
   plog("cudaHostAlloc(size=%u (%u MB), flags=%x) = %d ptr=%x", size, size >> 20, flags, r, (r == 0 && p) ? (u32)*p : 0);
   return r;
+}
+static int CUDART w_freeHost(void* ptr) {
+  for (int i = 0; i < kPinMax; i++)
+    if (g_pin[i].used && g_pin[i].base == ptr) {
+      int e = p_hostUnreg(ptr);
+      if (e && p_lastErr) p_lastErr();   // the scene's context may already be gone: nothing left to unregister
+      g_pin[i].used = 0;
+      plog("cudaFreeHost(%x): region %d unregistered = %d, kept for the next scene", (u32)ptr, i, e);
+      return 0;
+    }
+  return r_freeHost(ptr);
 }
 static int CUDART w_hostDevPtr(void** d, void* h, u32 flags) {
   int r = r_hostDevPtr(d, h, flags);
@@ -185,15 +236,64 @@ static void patch_cudart_imports(unsigned char* base) {
       else if (streq(nm, "cudaHostGetDevicePointer")) { slot = (void**)&r_hostDevPtr; w = (void*)w_hostDevPtr; }
       else if (streq(nm, "cudaMalloc")) { slot = (void**)&r_malloc; w = (void*)w_malloc; }
       else if (streq(nm, "cudaGetDeviceProperties")) { slot = (void**)&r_props; w = (void*)w_props; }
+      else if (streq(nm, "cudaFreeHost")) { slot = (void**)&r_freeHost; w = (void*)w_freeHost; }
       if (!w) continue;
       *slot = (void*)iat[i];
       u32 old; VirtualProtect(&iat[i], 4, 0x04 /*PAGE_READWRITE*/, &old); iat[i] = (u32)w; VirtualProtect(&iat[i], 4, old, &old);
       plog("patched GRB import %s", nm);
     }
   }
+  // pinned heap: cudart's register functions (GRB itself does not import them) and the first region, reserved now
+  HMODULE rt = LoadLibraryA("cudart32_65.dll");   // already loaded as GRB_1's import
+  if (rt) {
+    p_hostReg = (fn_hostReg)GetProcAddress(rt, "cudaHostRegister");
+    p_hostUnreg = (fn_hostUnreg)GetProcAddress(rt, "cudaHostUnregister");
+    p_lastErr = (fn_lastErr)GetProcAddress(rt, "cudaGetLastError");
+  }
+  if (p_hostReg && p_hostUnreg && r_freeHost) {
+    g_pin[0].base = (unsigned char*)VirtualAlloc(0, kPinRegion, 0x2000 /*MEM_RESERVE*/, 0x04);
+    plog("pinned heap: region 0 reserved at %x (512 MB)", (u32)g_pin[0].base);
+  } else {
+    plog("pinned heap: not available (cudaHostRegister %d, cudaFreeHost import %d)", p_hostReg != 0, r_freeHost != 0);
+    p_hostReg = 0;   // without all of them: GRB's own cudaHostAlloc as before
+  }
 }
 
-static const unsigned char k_grid_prologue[7] = { 0x55, 0x8B, 0xEC, 0x83, 0xE4, 0xC0, 0xA1 };   // GRB_1 +0xd6980
+// ---- crash guard: GRB_1 +0xe19ba ----
+// A loop in GRB walks a linked list (next = [[edi+4][i] + 0x6f8]) and stores into a mirrored host array at
+// [esi] + i*4. Sometimes (rarely, after long play) the next index is garbage (e.g. 0xbe9dab46) and the store
+// lands outside the array -> access violation, game crash (seen 2026-11-29 and 2026-12-13, in builds with and
+// without our grid builder). The hook checks the index against the array's capacity ([esi+0x48]) before the store
+// and ends the walk (jumps to the loop exit +0xe19ce) when it is out of range; counted and logged.
+u32 g_e19_back, g_e19_exit, g_e19_bad, g_e19_last, g_e19_cap;
+__attribute__((naked)) static void e19_stub(void) {
+  __asm__ volatile(
+    "movl (%esi), %eax\n\t"           // displaced: mov eax,[esi]; mov ecx,[ebp+8]; mov word [esi+8],1
+    "movl 8(%ebp), %ecx\n\t"
+    "movw $1, 8(%esi)\n\t"
+    "cmpl 0x48(%esi), %ebx\n\t"       // index < capacity (unsigned)?
+    "jae 1f\n\t"
+    "jmp *_g_e19_back\n\t"            // -> +0xe19ba: the store
+    "1:\n\t"
+    "movl %ebx, _g_e19_last\n\t"
+    "pushl %eax\n\t" "movl 0x48(%esi), %eax\n\t" "movl %eax, _g_e19_cap\n\t" "popl %eax\n\t"
+    "lock incl _g_e19_bad\n\t"
+    "jmp *_g_e19_exit\n\t");          // -> +0xe19ce: after the loop
+}
+static const unsigned char k_e19_orig[14] = { 0x8b, 0x06, 0x8b, 0x4d, 0x08, 0x66, 0xc7, 0x46, 0x08, 0x01, 0x00, 0x89, 0x0c, 0x98 };
+static void hook_list_walk(unsigned char* base) {
+  unsigned char* p = base + 0xe19af;
+  for (int i = 0; i < 14; i++) if (p[i] != k_e19_orig[i]) { plog("list-walk guard: unexpected bytes, skipped"); return; }
+  g_e19_back = (u32)(base + 0xe19ba); g_e19_exit = (u32)(base + 0xe19ce);
+  u32 old;
+  VirtualProtect(p, 11, 0x40, &old);
+  p[0] = 0xE9; *(u32*)(p + 1) = (u32)e19_stub - (u32)(p + 5);
+  for (int i = 5; i < 11; i++) p[i] = 0x90;
+  VirtualProtect(p, 11, old, &old);
+  plog("list-walk guard installed at %x", (u32)p);
+}
+
+static const unsigned char k_grid_prologue[7] ={ 0x55, 0x8B, 0xEC, 0x83, 0xE4, 0xC0, 0xA1 };   // GRB_1 +0xd6980
 // ---- grid ----
 // The GRB thread rebuilds the scene's static-mesh grid (GRB_1 +0xd6980, stdcall: grid arrays a1..a4, merged vertices,
 // merged triangles, cell size) whenever its static shapes change (caller +0xf8959, flag [ebp+0xb]). In The Bureau APEX
@@ -220,6 +320,7 @@ static u32* g_cur;                                             // 2^18 bucket cu
 enum { NB = 1 << 18 };
 static const long long kHangCells = 100000000;          // ~1 s of GRB's builder for one triangle
 static struct { u32 idx, w[4]; } g_hidden[64];
+static u32 g_hide_logs;
 static int ifloor(float f) { int i = (int)f; return (f < (float)i) ? i - 1 : i; }
 static float u2f(u32 u) { union { u32 u; float f; } x; x.u = u; return x.f; }
 
@@ -234,7 +335,8 @@ static int tri_cells(const u32* V, u32 nv, const u32* tr, float inv, float eps, 
     if (p2[c] < mn) mn = p2[c]; if (p2[c] > mx) mx = p2[c];
     box[c] = ifloor((mn - eps) * inv); box[c + 3] = ifloor((mx + eps) * inv);
   }
-  long long n = (long long)(box[3] - box[0] + 1) * (box[4] - box[1] + 1) * (box[5] - box[2] + 1);
+  long long n = ((long long)box[3] - box[0] + 1) * ((long long)box[4] - box[1] + 1) * ((long long)box[5] - box[2] + 1);
+  if (n > kHangCells) return -2;   // pathological (level-bounds box): left out, exactly like hidden from GRB's builder
   return n > 200000 ? -1 : (int)n;
 }
 // Builds the grid into the given host buffers. Returns the entry count, or 0 when it does not fit / is not possible.
@@ -246,6 +348,7 @@ static u32 fast_build(u32* c1, u32* s2, u32* e3, u32* e4, u32 cap, u32* need, co
   u32 total = 0;
   for (u32 i = 0; i < nt; i++) {
     int n = tri_cells(V, nv, T + i * 4, inv, eps, box);
+    if (n == -2) continue;
     if (n < 0) { g_fb_big = 1; return 0; }
     if (!n) continue;
     total += (u32)n;
@@ -368,7 +471,7 @@ void __stdcall hk_grid(u32 a1, u32 a2, u32 a3, u32 a4, u32 verts, u32 tris, u32 
           g_hidden[nhide].idx = i;
           for (int k = 0; k < 4; k++) { g_hidden[nhide].w[k] = tr[k]; tr[k] = 0xffffffffu; }
           nhide++;
-          plog("grid: triangle %u of %u hidden from GRB's builder (%u M cells: %d..%d, %d..%d, %d..%d)", i, nt, (u32)(n >> 20),
+          if (++g_hide_logs <= 24) plog("grid: triangle %u of %u hidden from GRB's builder (%u M cells: %d..%d, %d..%d, %d..%d)", i, nt, (u32)(n >> 20),
                lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]);
         }
       }
@@ -426,9 +529,13 @@ BOOL WINAPI DllMain(HMODULE self, u32 reason, void* reserved) {
   while (n && g_dir[n - 1] != '\\') n--;
   g_dir[n] = 0;
   char path[700], prev[700];
-  scpy(scpy(path, g_dir), "grb_shim.log");
-  scpy(scpy(prev, g_dir), "grb_shim_prev.log");
-  MoveFileExA(path, prev, 1 /*MOVEFILE_REPLACE_EXISTING*/);   // keep the previous run (e.g. the one that crashed)
+  // diagnostic logging (set by the nvcuda proxy): this session's folder under <game>\BureauFixLogs
+  if (GetEnvironmentVariableA("BUREAU_DIAG_DIR", prev, 600) - 1u < 599u) scpy(scpy(path, prev), "grb_shim.log");
+  else {
+    scpy(scpy(path, g_dir), "grb_shim.log");
+    scpy(scpy(prev, g_dir), "grb_shim_prev.log");
+    MoveFileExA(path, prev, 1 /*MOVEFILE_REPLACE_EXISTING*/);   // keep the previous run (e.g. the one that crashed)
+  }
   g_log = CreateFileA(path, 0x40000000u, 1u, 0, 2u, 0, 0);
   scpy(scpy(path, g_dir), "GRB_1_x86.dll");
   // GRB_1's static CRT takes the process stdout/stderr handles at load and printf's "frame N" every step.
@@ -444,5 +551,6 @@ BOOL WINAPI DllMain(HMODULE self, u32 reason, void* reserved) {
   plog("GRB shim loaded: %s, %u exports (%u missing)", path, kNum, missing);
   patch_cudart_imports((unsigned char*)g_real);
   hook_grid((unsigned char*)g_real);
+  hook_list_walk((unsigned char*)g_real);
   return missing ? 0 : 1;
 }

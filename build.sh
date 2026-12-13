@@ -25,9 +25,9 @@ declare -A HOOKS=( [cuModuleLoadDataEx]=20 [cuModuleLoadData]=8 [cuModuleGetFunc
   [cuGraphicsSubResourceGetMappedArray]=16 [cuD3D11CtxCreate_v2]=16 [cuD3D10CtxCreate_v2]=16 [cuD3D9CtxCreate_v2]=16
   [cuMemcpy2DAsync_v2]=8 [cuArray3DGetDescriptor_v2]=8 [cuSurfRefSetArray]=12 [cuTexRefSetArray]=12
   [cuMemcpyHtoDAsync_v2]=16 [cuMemcpyDtoHAsync_v2]=16 [cuMemHostAlloc]=12 [cuMemAllocHost]=8 [cuMemAllocHost_v2]=8 [cuMemHostRegister]=12 [cuMemHostRegister_v2]=12 [cuMemFreeHost]=4 [cuMemHostGetDevicePointer_v2]=12
-  [cuMemAlloc_v2]=8 [cuStreamSynchronize]=4 [cuStreamCreate]=8 [cuEventCreate]=8
+  [cuMemAlloc_v2]=8 [cuMemFree_v2]=4 [cuCtxDestroy_v2]=4 [cuCtxDestroy]=4 [cuStreamSynchronize]=4 [cuStreamCreate]=8 [cuEventCreate]=8
   [cuEventRecord]=8 [cuEventQuery]=4 [cuEventSynchronize]=4 [cuMemsetD32Async]=16 [cuTexRefSetAddress_v2]=16
-  [cuTexRefSetFormat]=12 )
+  [cuTexRefSetFormat]=12 [cuParamSeti]=12 [cuParamSetf]=12 [cuParamSetv]=16 )
 {
   echo "static const char* const k_exports[] = {"
   while read -r n; do echo "  \"$n\","; done < "$HERE/proxy/nvcuda_exports.txt"
@@ -77,8 +77,8 @@ done
 "$CSC" -nologo -codepage:65001 -target:winexe -platform:anycpu -optimize+ -win32icon:"$(W "$B/app.ico")" \
   -resource:"$(W "$B/nvcuda.dll")",nvcuda.dll -resource:"$(W "$HERE/grbshim/build/GRBCHECKED_1_1_api2_x86.dll")",GRBCHECKED_1_1_api2_x86.dll -resource:"$(W "$B/BureauVideoTool.exe")",BureauVideoTool.exe \
   -resource:"$(W "$B/BureauBink32.exe")",BureauBink32.exe -r:System.Windows.Forms.dll -r:System.Drawing.dll \
-  -r:System.Management.dll -r:System.Core.dll -r:System.Web.Extensions.dll -out:"$(W "$B/BureauPhysXSetup.exe")" "$(W "$HERE/installer/Installer.cs")" "$(W "$HERE/installer/Nvdrs.cs")" \
-  "$(W "$HERE/installer/Ultrawide.cs")" "$(W "$HERE/installer/Lang.cs")" "$(W "$HERE/installer/Cutscenes.cs")" "$(W "$HERE/installer/Grb.cs")" "$(W "$HERE/installer/Updater.cs")" "$(W "$HERE/video/Recipes.cs")"
+  -r:System.Management.dll -r:System.Core.dll -r:System.Web.Extensions.dll -r:$FW/System.IO.Compression.dll -out:"$(W "$B/BureauPhysXSetup.exe")" "$(W "$HERE/installer/Installer.cs")" "$(W "$HERE/installer/Nvdrs.cs")" \
+  "$(W "$HERE/installer/Ultrawide.cs")" "$(W "$HERE/installer/Lang.cs")" "$(W "$HERE/installer/Cutscenes.cs")" "$(W "$HERE/installer/Grb.cs")" "$(W "$HERE/installer/Updater.cs")" "$(W "$HERE/installer/Diagnostics.cs")" "$(W "$HERE/video/Recipes.cs")"
 echo "built $B/BureauPhysXSetup.exe"
 
 if [ "$1" = "install" ]; then

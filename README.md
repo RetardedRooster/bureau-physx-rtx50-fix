@@ -67,6 +67,25 @@ New in 2.1.1:
   units wide) made GRB's grid builder walk billions of cells. Such triangles (over 100 million cells) are now hidden
   from GRB's builder; they get no debris collision, everything else is built as before.
 
+New in 2.2.0:
+- **Smoother heavy PhysX scenes.** Every frame the game allocated and freed about 12 pinned host blocks, 6 GPU blocks
+  and 6 textures, and registered/unregistered a texture with CUDA 6 times (half of those registrations always fail).
+  The proxy now keeps freed blocks and textures for reuse (exact size, per CUDA context, reused only after the GPU is
+  done with them) and caches the CUDA–D3D11 registrations. On the test PC the heaviest smoke-filled stretch went from
+  38–41 to 46–58 fps. Switches (empty files next to the DLL): `alloc_pool_off`, `tex_cache_off`, `reg_cache_off`.
+- **GPU debris (GRB) stability:** GRB's 512 MB pinned memory is reserved when GRB loads and reused by every level
+  (after a long session the 32-bit game sometimes couldn't get it any more and crashed on a level load); a guard stops a
+  rare out-of-range write in GRB that crashed the game; the fast grid builder now skips the huge level-bounds box itself
+  instead of handing the whole level back to GRB's slow builder (stutter while walking through big areas).
+- **Diagnostics tab (optional logging + bug report).** Off by default. When switched on, every game start gets its own
+  folder in `<game>\BureauFixLogs\`: fps and longest frame, busiest threads, memory and free 32-bit address space,
+  CUDA/GPU PhysX activity, GPU debris messages, errors, plus `system.txt` (Windows, CPU, GPU, driver) and a copy of
+  `XEngine.ini`. *Create bug report* zips the latest sessions onto your desktop (Windows user name, profile path and
+  computer name replaced) and can open this repository's *New issue* page, where you attach the zip.
+  **Nothing is sent automatically.**
+- Experimental, off by default: the turbulence smoke volumes on separate CUDA streams (empty `turb_streams_on` file).
+  It didn't change the frame rate on the test PC (the GPU time-slices CUDA against rendering).
+
 Extras:
 - **21:9 tab** – native resolution; menus and HUD in a centered 16:9 area (the main menu is otherwise cut off at the
   top and bottom); the cutscene videos keep the full screen. Patches `TheBureau.exe` (Scaleform viewport hook, original bytes verified, backup kept, fully

@@ -509,7 +509,7 @@ static class Setup {
 
   public static void Uninstall(string game, bool restoreIni, Action<string> log) {
     var bin = BinDir(game);
-    foreach (var f in new[] { "nvcuda.dll", "cuda_fake_cc" }) {
+    foreach (var f in new[] { "nvcuda.dll", "cuda_fake_cc", Diag.Flag }) {
       var p = Path.Combine(bin, f);
       if (File.Exists(p)) File.Delete(p);
     }
@@ -623,6 +623,7 @@ class SetupForm : Form {
   CheckBox uwCheck = new CheckBox();
   Button uwApply = new Button();
   CutscenesTab cutscenes;
+  DiagTab diag;
   Label updLabel = new Label();
   Button updBtn = new Button();
   CheckBox updAuto = new CheckBox();
@@ -670,7 +671,8 @@ class SetupForm : Form {
     var tabGfx = new TabPage(L.T("Grafika"));
     var tabUw = new TabPage("21:9");
     var tabVid = new TabPage(L.T("AI-felskálázott átvezetők"));
-    tabs.TabPages.Add(tabPhysx); tabs.TabPages.Add(tabGfx); tabs.TabPages.Add(tabUw); tabs.TabPages.Add(tabVid);
+    var tabDiag = new TabPage(L.T("Diagnosztika"));
+    tabs.TabPages.Add(tabPhysx); tabs.TabPages.Add(tabGfx); tabs.TabPages.Add(tabUw); tabs.TabPages.Add(tabVid); tabs.TabPages.Add(tabDiag);
     if (Program.StartTab > 0 && Program.StartTab < tabs.TabPages.Count) tabs.SelectedIndex = Program.StartTab;
 
     // --- 21:9 tab
@@ -791,6 +793,7 @@ class SetupForm : Form {
 
     pathBox.Text = Program.StartGame ?? Setup.FindGame() ?? "";
     cutscenes = new CutscenesTab(tabVid, this, () => Game, Log);
+    diag = new DiagTab(tabDiag, this, () => Game, Log);
     FormClosing += (s, e) => { if (!cutscenes.ConfirmClose()) e.Cancel = true; };
     Refresh_();
     if (Game != null) slider.Value = Math.Max(50, Math.Min(200, Setup.ReadParticles(Game)));
@@ -890,6 +893,7 @@ class SetupForm : Form {
   void Refresh_() {
     var g = Game;
     if (cutscenes != null) cutscenes.Refresh();
+    if (diag != null) diag.Refresh();
     bool upd = Directory.Exists(Setup.UpdateDir);
     if (g == null) { status.Text = L.T("A játék nem található. Add meg a mappát."); status.ForeColor = Color.DarkRed; }
     else if (!upd) { status.Text = L.F("Hiányzik az NVIDIA PhysX-frissítés ({0}).", Setup.UpdateDir); status.ForeColor = Color.DarkRed; }
