@@ -67,6 +67,14 @@ New in 2.1.1:
   units wide) made GRB's grid builder walk billions of cells. Such triangles (over 100 million cells) are now hidden
   from GRB's builder; they get no debris collision, everything else is built as before.
 
+New in 2.3.0:
+- **HAGS switch (PhysX tab).** With Windows' *hardware-accelerated GPU scheduling* on, the GPU PhysX smoke scenes run
+  noticeably slower in this game (CUDA work waits behind rendering); with it off, the frame rate was fine on the test PC.
+  The tab shows whether HAGS is on now and after the next restart, and *Turn HAGS off* / *Turn HAGS back on* switches it
+  (UAC, then a restart – Windows reads this setting only at boot, so it can't be switched for the game alone or on the
+  fly). The value found before the first change is remembered, and **Uninstall** offers to put it back. Note: some other
+  games need HAGS for DLSS Frame Generation.
+
 New in 2.2.0:
 - **Smoother heavy PhysX scenes.** Every frame the game allocated and freed about 12 pinned host blocks, 6 GPU blocks
   and 6 textures, and registered/unregistered a texture with CUDA 6 times (half of those registrations always fail).

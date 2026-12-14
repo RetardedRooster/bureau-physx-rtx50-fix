@@ -49,6 +49,7 @@ static class Program {
     }
     // Self-update: the downloaded copy replaces the old exe (see Updater.cs).
     if (args.Length >= 3 && args[0] == "--install-update") return Updater.InstallMode(args);
+    if (args.Length >= 3 && args[0] == "--hags") return Hags.HelperMode(args);
     for (int i = 0; i + 1 < args.Length; i++) {
       if (args[i] == "--tab") int.TryParse(args[i + 1], out StartTab);
       if (args[i] == "--game") StartGame = args[i + 1];
@@ -616,6 +617,7 @@ class SetupForm : Form {
   CheckBox grbCheck = new CheckBox();
   Label sliderValue = new Label();
   Button install = new Button(), apply = new Button(), uninstall = new Button(), browse = new Button();
+  Label hagsState = new Label(); Button hagsBtn = new Button();
   Button gfxSave = new Button(), gfxOriginal = new Button(), gfxMax = new Button(), gfxReload = new Button();
   TextBox logBox = new TextBox();
   Dictionary<GfxSetting, Control> gfxControls = new Dictionary<GfxSetting, Control>();
@@ -723,8 +725,10 @@ class SetupForm : Form {
     var note = new Label {
       Text = L.T("Követelmény: NVIDIA PhysX System Software (a GeForce-driverrel felkerül) és 32 bites CUDA-támogatás a driverben.\n" +
                  "Az XEngine.ini lehet írásvédett: a telepítő csak mentéskor veszi le a védelmet, utána visszateszi."),
-      Location = new Point(10, 344), Size = new Size(564, 54), ForeColor = SystemColors.GrayText };
-    tabPhysx.Controls.AddRange(new Control[] { intro, group, dgroup, install, apply, uninstall, note });
+      Location = new Point(10, 374), Size = new Size(564, 26), ForeColor = SystemColors.GrayText, Font = new Font("Segoe UI", 7.5f) };
+    hagsState.Location = new Point(10, 346); hagsState.Size = new Size(400, 26); hagsState.TextAlign = ContentAlignment.MiddleLeft;
+    hagsBtn.Location = new Point(410, 344); hagsBtn.Size = new Size(160, 28);
+    tabPhysx.Controls.AddRange(new Control[] { intro, group, dgroup, install, apply, uninstall, hagsState, hagsBtn, note });
 
     // --- Graphics tab: one row per setting
     var experimental = new Label {
@@ -785,6 +789,21 @@ class SetupForm : Form {
       if (r == DialogResult.Cancel) return;
       Run(() => { if (Grb.IsInstalled(Game)) Grb.Uninstall(Game, Log); Setup.Uninstall(Game, r == DialogResult.Yes, Log); });
       LoadGfx();
+      int orig = Hags.SavedOriginal();
+      if (orig >= 0 && Hags.Configured() != orig &&
+          MessageBox.Show(this, L.T("A telepítő korábban átállította a hardveres GPU-ütemezést (HAGS). Visszaállítsam az eredeti beállítást? (Újraindítás kell.)"),
+                          L.T("Eltávolítás"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) {
+        Run(() => { Hags.Set(orig); Hags.ForgetOriginal(); Log(L.T("HAGS: az eredeti beállítás visszaállítva (újraindítás után érvényes).")); });
+        RefreshHags(); OfferRestart();
+      }
+    };
+    hagsBtn.Click += (s, e) => {
+      bool on = Hags.NextBootOn();
+      bool ok = false;
+      Run(() => { Hags.Set(on ? 1 : 2); ok = true;
+                  Log(on ? L.T("HAGS kikapcsolva (újraindítás után érvényes).") : L.T("HAGS bekapcsolva (újraindítás után érvényes).")); });
+      RefreshHags();
+      if (ok) OfferRestart();
     };
     gfxReload.Click += (s, e) => LoadGfx();
     gfxOriginal.Click += (s, e) => { foreach (var kv in gfxControls) SetControl(kv.Key, kv.Key.Original); };
@@ -894,6 +913,7 @@ class SetupForm : Form {
     var g = Game;
     if (cutscenes != null) cutscenes.Refresh();
     if (diag != null) diag.Refresh();
+    RefreshHags();
     bool upd = Directory.Exists(Setup.UpdateDir);
     if (g == null) { status.Text = L.T("A játék nem található. Add meg a mappát."); status.ForeColor = Color.DarkRed; }
     else if (!upd) { status.Text = L.F("Hiányzik az NVIDIA PhysX-frissítés ({0}).", Setup.UpdateDir); status.ForeColor = Color.DarkRed; }
@@ -908,6 +928,19 @@ class SetupForm : Form {
     install.Enabled = g != null && upd;
     install.Text = g != null && Setup.IsInstalled(g) ? L.T("Újratelepítés") : L.T("Telepítés");
     apply.Enabled = uninstall.Enabled = g != null && Setup.IsInstalled(g);
+  }
+
+  void RefreshHags() {
+    bool warn; hagsState.Text = Hags.StateText(out warn);
+    hagsState.ForeColor = warn ? Color.DarkOrange : Color.DarkGreen;
+    hagsBtn.Enabled = Hags.Active() >= 0 || Hags.Configured() != 0;
+    hagsBtn.Text = Hags.NextBootOn() ? L.T("HAGS kikapcsolása") : L.T("HAGS visszakapcsolása");
+  }
+
+  void OfferRestart() {
+    if (MessageBox.Show(this, L.T("A HAGS-beállítás a számítógép újraindítása után lép életbe. Újraindítsam most? (Előtte mentsd a munkádat.)"),
+                        "HAGS", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+      try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("shutdown.exe", "/r /t 0") { UseShellExecute = false, CreateNoWindow = true }); } catch { }
   }
 
   void Log(string s) { logBox.AppendText(s + Environment.NewLine); logBox.Update(); }

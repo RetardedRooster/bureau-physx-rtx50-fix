@@ -281,5 +281,21 @@ static class L {
     { "Hibajelentés", "Bug report" },
     { "Még nincs napló.", "No logs yet." },
     { "{0} naplózott játékindítás, {1:0.0} MB. Legutóbbi: {2}", "{0} logged game start(s), {1:0.0} MB. Latest: {2}" },
+    // --- HAGS
+    { "Hardveres GPU-ütemezés (HAGS): nem támogatott vagy ismeretlen.", "Hardware-accelerated GPU scheduling (HAGS): not supported or unknown." },
+    { "HAGS: most ki van kapcsolva, újraindítás után BE lesz kapcsolva.", "HAGS: off now, will be ON after a restart." },
+    { "HAGS: most be van kapcsolva, újraindítás után KI lesz kapcsolva.", "HAGS: on now, will be OFF after a restart." },
+    { "HAGS be van kapcsolva – ezzel a játék GPU-s PhysX-szel lassabb. Kikapcsolás ajánlott.", "HAGS is on – the game is slower with GPU PhysX. Turning it off is recommended." },
+    { "HAGS ki van kapcsolva (ajánlott ehhez a játékhoz).", "HAGS is off (recommended for this game)." },
+    { "A rendszergazdai jóváhagyás elmaradt, a HAGS-beállítás nem változott.", "Administrator approval was declined; the HAGS setting was not changed." },
+    { "A HAGS-beállítás írása nem sikerült: {0}", "Writing the HAGS setting failed: {0}" },
+    { "A HAGS-beállítás írása után sem olvasható vissza.", "The HAGS setting could not be read back after writing it." },
+    { "A telepítő korábban átállította a hardveres GPU-ütemezést (HAGS). Visszaállítsam az eredeti beállítást? (Újraindítás kell.)", "The installer changed hardware-accelerated GPU scheduling (HAGS) earlier. Restore the original setting? (Needs a restart.)" },
+    { "HAGS: az eredeti beállítás visszaállítva (újraindítás után érvényes).", "HAGS: original setting restored (takes effect after a restart)." },
+    { "HAGS kikapcsolva (újraindítás után érvényes).", "HAGS switched off (takes effect after a restart)." },
+    { "HAGS bekapcsolva (újraindítás után érvényes).", "HAGS switched on (takes effect after a restart)." },
+    { "HAGS kikapcsolása", "Turn HAGS off" },
+    { "HAGS visszakapcsolása", "Turn HAGS back on" },
+    { "A HAGS-beállítás a számítógép újraindítása után lép életbe. Újraindítsam most? (Előtte mentsd a munkádat.)", "The HAGS setting takes effect after the PC restarts. Restart now? (Save your work first.)" },
   };
 }
