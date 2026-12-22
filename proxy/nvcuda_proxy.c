@@ -334,6 +334,12 @@ static int fake_for(const void* caller) {
   char o[128]; module_of(caller, o, sizeof(o));
   return !(o[0] == 'c' && o[1] == 'u' && o[2] == 'd' && o[3] == 'a' && o[4] == 'r' && o[5] == 't');
 }
+// Highest number of streaming multiprocessors (SMs) reported to the game / PhysX3Gpu / APEX (not to cudart).
+// APEX sizes its kernel grids from the SM count, but NVIDIA's published APEX 1.4 source has a per-block random number
+// table of only 32 entries (RandStateHelpers.h: "numBlocks = 32; //Max Multiprocessor count"). With the real count of
+// an RTX 5080 (84) most of the reactor's particles were missing. 32 is the most that fits that table, and works.
+// Another limit can be set with a text file named "cuda_sm_count" next to the DLL that holds the number (1..255).
+static int g_max_sm = 32;
 #define FAKE_MAJOR 3
 #define FAKE_MINOR 0
 CUresult CUDAAPI hk_cuDeviceComputeCapability(int* major, int* minor, int dev) {
@@ -351,6 +357,8 @@ CUresult CUDAAPI hk_cuDeviceGetAttribute(int* v, int attr, int dev) {
   int fk = (r == 0 && v && (attr == 75 || attr == 76)) ? fake_for(__builtin_return_address(0)) : 0;
   if (fk && attr == 75) *v = FAKE_MAJOR;   // CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR
   if (fk && attr == 76) *v = FAKE_MINOR;   // ..._MINOR
+  if (r == 0 && v && attr == 16 && *v > g_max_sm && fake_for(__builtin_return_address(0)))
+    *v = g_max_sm;                         // CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT
   static unsigned char seen[256];
   char owner[128]; module_of(__builtin_return_address(0), owner, sizeof(owner));
   unsigned char bit = (owner[0] == 'c' && owner[1] == 'u' && owner[2] == 'd') ? 2 : 1;   // cudart vs everyone else
@@ -1073,6 +1081,12 @@ BOOL WINAPI DllMain(HMODULE self, u32 reason, void* reserved) {
   diag_init(path);
   g_log = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);
   scpy(scpy(path, g_dir), "cuda_fake_cc"); g_fake_cc = GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
+  scpy(scpy(path, g_dir), "cuda_sm_count");
+  if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) {
+    u32 size = 0; char* t = read_file(path, &size); int n2 = 0;
+    if (t) { for (u32 i = 0; i < size && i < 8 && t[i] >= '0' && t[i] <= '9'; i++) n2 = n2 * 10 + (t[i] - '0'); VirtualFree(t, 0, 0x8000); }
+    if (n2 >= 1 && n2 <= 255) g_max_sm = n2;
+  }
   g_real = LoadLibraryA("C:\\Windows\\SysWOW64\\nvcuda.dll");
   if (!g_real) { plog("FATAL: cannot load real nvcuda.dll"); return 0; }
   u32 missing = 0;
