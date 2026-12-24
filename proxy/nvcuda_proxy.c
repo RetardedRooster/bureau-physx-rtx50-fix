@@ -132,6 +132,21 @@ static char* addr_desc(char* o, u32 addr) {
 // the code addresses found on the stack (heuristic backtrace). First 8 only (some are handled).
 __declspec(dllimport) void* WINAPI AddVectoredExceptionHandler(u32, long (WINAPI*)(void*));
 __declspec(dllimport) BOOL WINAPI IsBadReadPtr(const void*, u32);
+// code addresses found on the stack from esp up (heuristic backtrace)
+static void log_stack(u32 esp) {
+  static char line[1500];   // static: little stack is left after a stack overflow
+  u32 stack_top; __asm__ volatile("movl %%fs:4, %0" : "=r"(stack_top));
+  char* o = scpy(line, "  stack:");
+  int found = 0;
+  for (u32 p = esp; p + 4 <= stack_top && p < esp + 0x4000 && found < 16; p += 4) {
+    u32 v = *(u32*)p;
+    HMODULE m = 0;
+    if (v > 0x10000 && GetModuleHandleExA(4 | 2, (const void*)v, &m) && m) {
+      *o++ = ' '; o = addr_desc(o, v); found++;
+    }
+  }
+  plog("%s", line);
+}
 static long WINAPI on_exception(void* pointers) {
   u32* ep = (u32*)pointers;
   u32* rec = (u32*)ep[0];
@@ -165,6 +180,7 @@ static long WINAPI on_exception(void* pointers) {
     o = scpy(o, " flags="); o = fmt_u(o, rec[1], 16, 0); o = scpy(o, " nparams="); o = fmt_u(o, rec[4], 10, 0);
     for (u32 i = 0; i < rec[4] && i < 4; i++) { *o++ = ' '; o = fmt_u(o, rec[5 + i], 16, 8); }
     *o = 0; plog("%s", line);
+    if (code == 0xC00000FDu) log_stack(*(u32*)(ctx + 0xC4));   // stack overflow: what was recursing
     return 0;
   }
   static volatile long count;
@@ -197,17 +213,7 @@ static long WINAPI on_exception(void* pointers) {
       plog("%s", line);
     }
   }
-  u32 stack_top; __asm__ volatile("movl %%fs:4, %0" : "=r"(stack_top));
-  o = line; o = scpy(o, "  stack:");
-  int found = 0;
-  for (u32 p = esp; p + 4 <= stack_top && p < esp + 0x4000 && found < 16; p += 4) {
-    u32 v = *(u32*)p;
-    HMODULE m = 0;
-    if (v > 0x10000 && GetModuleHandleExA(4 | 2, (const void*)v, &m) && m) {
-      *o++ = ' '; o = addr_desc(o, v); found++;
-    }
-  }
-  plog("%s", line);
+  log_stack(esp);
   return 0;   // continue search: the game's own handlers still run
 }
 
@@ -370,6 +376,7 @@ CUresult CUDAAPI hk_cuDeviceGetAttribute(int* v, int attr, int dev) {
 }
 typedef CUresult (CUDAAPI* fn_cuCtxCreate_v2)(void**, u32, int);
 static void diag_start(void);
+static void diag_hook_present(void* device);
 CUresult CUDAAPI hk_cuCtxCreate_v2(void** ctx, u32 flags, int dev) {
   char owner[128]; module_of(__builtin_return_address(0), owner, sizeof(owner));
   CUresult r = REAL(cuCtxCreate_v2)(ctx, flags, dev);
@@ -1064,6 +1071,7 @@ static void d3d_watch(void* device) {
   hook_slot(vt, 7, (void*)w_csrv, (void**)&r_csrv);
   void* ctx = 0; ((fn_getctx)vt[40])(device, &ctx);
   if (ctx) { hook_slot(*(void***)ctx, 14, (void*)w_map, (void**)&r_map); ((fn_release)(*(void***)ctx)[2])(ctx); }
+  if (g_diag) diag_hook_present(device);
   plog("d3d11 counters installed on device %x (context %x)", (u32)device, (u32)ctx);
 }
 

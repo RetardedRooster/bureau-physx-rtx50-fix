@@ -9,7 +9,7 @@
 // through the BUREAU_DIAG_DIR environment variable), system.txt and a copy of XEngine.ini.
 // Off: only the short bureau_cuda.log next to the proxy, as before.
 
-#define PROXY_VERSION "2.2.0"
+#define PROXY_VERSION "2.3.1"
 
 __declspec(dllimport) HANDLE WINAPI CreateToolhelp32Snapshot(u32, u32);
 __declspec(dllimport) BOOL WINAPI Thread32First(HANDLE, void*);
@@ -75,8 +75,10 @@ static void diag_write_file(const char* name, const char* text) {
 }
 
 // ---- frame counter: IDXGISwapChain::Present, through the swap-chain vtable (shared by all swap chains of
-// that class in dxgi.dll). The vtable is found from a throw-away WARP device + 16x16 swap chain on a hidden
-// window, so the game's own device is never touched from this thread.
+// that class in dxgi.dll). The game creates its swap chain after its CUDA context, so when the context is made
+// (d3d_watch) CreateSwapChain is hooked on the DXGI factory behind the game's own device, and Present on the swap
+// chain that comes out. No throw-away device or window is created: up to 2.3.0 one was, and a game with this
+// logging on overflowed its stack at that point on a user's PC.
 typedef long (WINAPI* fn_present)(void*, u32, u32);
 static fn_present r_present;
 static long WINAPI w_present(void* sc, u32 sync, u32 flags) {
@@ -85,29 +87,30 @@ static long WINAPI w_present(void* sc, u32 sync, u32 flags) {
   g_frame_last_q = q; g_frames++;
   return r_present(sc, sync, flags);
 }
-typedef void* (WINAPI* fn_cwnd)(u32, const char*, const char*, u32, int, int, int, int, void*, void*, void*, void*);
-typedef BOOL (WINAPI* fn_dwnd)(void*);
-typedef long (WINAPI* fn_d3dcds)(void*, u32, void*, u32, const u32*, u32, u32, void*, void**, void**, u32*, void**);
-static void diag_hook_present(void) {
-  HMODULE u32m = LoadLibraryA("user32.dll"), d3d = LoadLibraryA("d3d11.dll");
-  fn_cwnd cw = u32m ? (fn_cwnd)GetProcAddress(u32m, "CreateWindowExA") : 0;
-  fn_dwnd dw = u32m ? (fn_dwnd)GetProcAddress(u32m, "DestroyWindow") : 0;
-  fn_d3dcds cds = d3d ? (fn_d3dcds)GetProcAddress(d3d, "D3D11CreateDeviceAndSwapChain") : 0;
-  if (!cw || !dw || !cds) { plog("diag: frame counter unavailable (user32/d3d11)"); return; }
-  void* wnd = cw(0, "STATIC", "", 0x80000000 /*WS_POPUP*/, 0, 0, 16, 16, 0, 0, 0, 0);
-  if (!wnd) { plog("diag: frame counter: no window"); return; }
-  u32 desc[16] = { 16, 16, 60, 1, 28 /*R8G8B8A8_UNORM*/, 0, 0, 1, 0, 0x20 /*RENDER_TARGET_OUTPUT*/, 1, (u32)wnd, 1, 0, 0 };
-  void *sc = 0, *dev = 0, *ctx = 0;
-  long hr = cds(0, 5 /*WARP*/, 0, 0, 0, 0, 7, desc, &sc, &dev, 0, &ctx);
-  if (hr >= 0 && sc) {
-    void** vt = *(void***)sc;
-    hook_slot(vt, 8, (void*)w_present, (void**)&r_present);
+typedef long (WINAPI* fn_csc)(void*, void*, void*, void**);
+typedef long (WINAPI* fn_qi)(void*, const void*, void**);
+typedef long (WINAPI* fn_getadapter)(void*, void**);
+static fn_csc r_csc;
+static long WINAPI w_csc(void* f, void* dev, void* desc, void** out) {
+  long hr = r_csc(f, dev, desc, out);
+  if (hr >= 0 && out && *out && !r_present) {
+    hook_slot(*(void***)*out, 8, (void*)w_present, (void**)&r_present);
     plog("diag: frame counter installed (Present %x)", (u32)r_present);
-  } else plog("diag: frame counter: D3D11CreateDeviceAndSwapChain failed %x", (u32)hr);
-  if (sc) ((fn_release)(*(void***)sc)[2])(sc);
-  if (ctx) ((fn_release)(*(void***)ctx)[2])(ctx);
-  if (dev) ((fn_release)(*(void***)dev)[2])(dev);
-  dw(wnd);
+  }
+  return hr;
+}
+static void diag_hook_present(void* device) {
+  static const u32 iid_dxgidevice[4] = { 0x54ec77fa, 0x44e61377, 0xfd88328c, 0x4cc8445f };   // IDXGIDevice
+  static const u32 iid_factory[4] = { 0x7b7166ec, 0x44ae21c7, 0xaec91ab2, 0x69e31a32 };      // IDXGIFactory
+  void *dx = 0, *ad = 0, *fa = 0;
+  ((fn_qi)(*(void***)device)[0])(device, iid_dxgidevice, &dx);
+  if (dx) ((fn_getadapter)(*(void***)dx)[7])(dx, &ad);          // GetAdapter
+  if (ad) ((fn_qi)(*(void***)ad)[6])(ad, iid_factory, &fa);     // GetParent
+  if (fa) hook_slot(*(void***)fa, 10, (void*)w_csc, (void**)&r_csc);
+  else plog("diag: frame counter unavailable (no DXGI factory)");
+  if (fa) ((fn_release)(*(void***)fa)[2])(fa);
+  if (ad) ((fn_release)(*(void***)ad)[2])(ad);
+  if (dx) ((fn_release)(*(void***)dx)[2])(dx);
 }
 
 // ---- system info
@@ -136,11 +139,13 @@ static void diag_system_info(void) {
   fn_cdn dn = (fn_cdn)GetProcAddress(g_real, "cuDeviceGetName");
   fn_cdm dm = (fn_cdm)GetProcAddress(g_real, "cuDeviceTotalMem_v2");
   fn_cdcc dc = (fn_cdcc)GetProcAddress(g_real, "cuDeviceComputeCapability");
+  fn_cuDeviceGetAttribute da = (fn_cuDeviceGetAttribute)GetProcAddress(g_real, "cuDeviceGetAttribute");
   int dev = 0;
   if (dg && dn && !dg(&dev, 0)) {
     char name[128] = { 0 }; dn(name, 127, dev);
     o = scpy(o, "GPU: "); o = scpy(o, name);
     int ma = 0, mi = 0; if (dc && !dc(&ma, &mi, dev)) { o = scpy(o, ", compute "); o = fmt_u(o, ma, 10, 0); *o++ = '.'; o = fmt_u(o, mi, 10, 0); }
+    int sm = 0; if (da && !da(&sm, 16, dev)) { o = scpy(o, ", "); o = fmt_u(o, sm, 10, 0); o = scpy(o, " SMs (at most "); o = fmt_u(o, g_max_sm, 10, 0); o = scpy(o, " reported to the game)"); }
     u32 mem = 0; if (dm && !dm(&mem, dev)) { o = scpy(o, ", "); o = fmt_u(o, mem >> 20, 10, 0); o = scpy(o, " MB"); }
     o = scpy(o, "\r\n");
   }
@@ -161,7 +166,6 @@ static struct { u32 tid; u64 t; u32 start; } g_thr[kThr];
 static u32 WINAPI diag_thread(void* arg) {
   (void)arg;
   diag_system_info();
-  diag_hook_present();
   fn_ntqit qit = (fn_ntqit)GetProcAddress(LoadLibraryA("ntdll.dll"), "NtQueryInformationThread");
   u32 pid = GetCurrentProcessId(), ticks = 0;
   u64 wall0; GetSystemTimeAsFileTime(&wall0);

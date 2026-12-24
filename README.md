@@ -69,6 +69,15 @@ New in 2.1.1:
   units wide) made GRB's grid builder walk billions of cells. Such triangles (over 100 million cells) are now hidden
   from GRB's builder; they get no debris collision, everything else is built as before.
 
+New in 2.3.1:
+- **Missing APEX particles on large GPUs fixed** (found and fixed by [MrEWhite](https://github.com/MrEWhite), PR #3).
+  APEX sizes its particle kernels from the GPU's SM count, but its tables only have room for 32 blocks; the game now
+  sees at most 32 SMs. Cards with more than 32 SMs lost particles before.
+- **Diagnostic logging** no longer creates a small D3D11 test device for the frame counter (one game crashed on startup
+  at that point); it hooks the game's own swap chain instead.
+- **RTX 50: a graphics driver update can remove the 32-bit GPU PhysX switch** from the game's driver profile, and
+  PhysX then falls back to the CPU. The PhysX tab shows the state; press **Install** again to turn it back on.
+
 New in 2.3.0:
 - **HAGS switch (PhysX tab).** With Windows' *hardware-accelerated GPU scheduling* on, the GPU PhysX smoke scenes run
   noticeably slower in this game (CUDA work waits behind rendering); with it off, the frame rate was fine on the test PC.
