@@ -26,7 +26,9 @@ With PhysX enabled, the frame rate drops to 20–25 fps whenever smoke or partic
 ## What the installer does
 - Copies an **`nvcuda.dll` proxy** next to `TheBureau.exe`. It forwards all 753 exports to the real
   `SysWOW64\nvcuda.dll`, reports compute capability 3.0 to the game, and when the game loads one of its old CUDA
-  modules it loads NVIDIA's **PTX version** of the same module instead.
+  modules it loads NVIDIA's **PTX version** of the same module instead. It also reports at most 32 SMs (GPU core
+  clusters): with the real count of a large card (84 on an RTX 5080) most APEX particles went missing. Another limit
+  can be set with a `cuda_sm_count` text file next to the DLL that holds the number.
 - The PTX modules come from the **NVIDIA PhysX System Software already installed on your PC**
   (`PhysX\Engine\73BE2921551D`, APEX 1.2.3.1). They are paired with the game's modules and verified
   (kernel names, parameter offsets/sizes, constant bank sizes, symbols) – 26/26 match. No NVIDIA file is
